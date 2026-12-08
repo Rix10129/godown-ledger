@@ -19,6 +19,11 @@ export function eveningFilename(company: string, date: string) {
 }
 /** Uses the exact data behind the evening note; stock/accounts are the current snapshot. */
 export async function buildEveningWorkbook(report: Report): Promise<Buffer> {
+  const workbook = createEveningWorkbook(report);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+export function createEveningWorkbook(report: Report): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   wb.creator = "Godown Ledger";
   wb.created = new Date(report.generatedAt);
@@ -342,5 +347,5 @@ export async function buildEveningWorkbook(report: Report): Promise<Buffer> {
     [text("Office note", 110)],
     report.text.split("\n").map((line) => [line]),
   );
-  return Buffer.from(await wb.xlsx.writeBuffer());
+  return wb;
 }

@@ -105,6 +105,10 @@ export function EveningShare({
             <Download className="h-4 w-4" />
             Download Excel
           </a>
+          <a className="office-button-quiet" href={`${url}&format=pdf`} download>
+            <Download className="h-4 w-4" />
+            Download PDF
+          </a>
           <a
             className="office-button-quiet"
             href={`https://wa.me/?text=${encodeURIComponent(text)}`}

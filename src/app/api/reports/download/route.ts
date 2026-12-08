@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getActiveSession } from "@/lib/session"
 import { db } from "@/lib/db"
-import { generateReport } from "@/lib/excel-report"
+import { buildBusinessWorkbook } from "@/lib/excel-report"
+import { workbookPdfResponse } from "@/lib/workbook-pdf"
 
 export const runtime = "nodejs"
 export const maxDuration = 30
@@ -23,13 +24,16 @@ export async function GET(req: NextRequest) {
   const company = await db.company.findUnique({ where: { id: companyId }, select: { name: true } })
   if (!company) return NextResponse.json({ error: "Company not found" }, { status: 404 })
 
-  const buffer = await generateReport(companyId, company.name, from, to)
-  const filename = `${company.name.replace(/\s+/g, "-")}-report-${to.toLocaleDateString("en-GB").replace(/\//g, "-")}.xlsx`
+  const workbook = await buildBusinessWorkbook(companyId, company.name, from, to)
+  const filename = `${company.name.replace(/[^a-z0-9-]+/gi, "-")}-report-${to.toLocaleDateString("en-GB").replace(/\//g, "-")}`
 
-  return new NextResponse(new Uint8Array(buffer), {
+  if (req.nextUrl.searchParams.get("format") === "pdf") {
+    return workbookPdfResponse(workbook, 5, filename)
+  }
+  return new NextResponse(new Uint8Array(await workbook.xlsx.writeBuffer()), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Disposition": `attachment; filename="${filename}.xlsx"`,
     },
   })
 }

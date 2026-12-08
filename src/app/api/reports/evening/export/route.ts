@@ -1,9 +1,10 @@
+import { workbookPdfResponse } from "@/lib/workbook-pdf";
 import { NextRequest, NextResponse } from "next/server";
 import { getActiveSession } from "@/lib/session";
 import { businessDate } from "@/lib/business-time";
 import { buildEveningReport } from "@/lib/evening-report";
 import {
-  buildEveningWorkbook,
+  createEveningWorkbook,
   eveningFilename,
   EXCEL_MIME,
 } from "@/lib/evening-workbook";
@@ -29,11 +30,16 @@ export async function GET(req: NextRequest) {
       { status: 409 },
     );
   const report = await buildEveningReport(session.user.companyId, now);
-  const bytes = await buildEveningWorkbook(report);
+  const workbook = createEveningWorkbook(report);
+  const filename = eveningFilename(report.company.name, report.date);
+  if (req.nextUrl.searchParams.get("format") === "pdf") {
+    return workbookPdfResponse(workbook, 5, filename.slice(0, -5));
+  }
+  const bytes = await workbook.xlsx.writeBuffer();
   return new NextResponse(new Uint8Array(bytes), {
     headers: {
       "Content-Type": EXCEL_MIME,
-      "Content-Disposition": `attachment; filename="${eveningFilename(report.company.name, report.date)}"`,
+      "Content-Disposition": `attachment; filename="${filename}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

@@ -64,6 +64,16 @@ export async function generateReport(
   from: Date,
   to: Date,
 ): Promise<Buffer> {
+  const workbook = await buildBusinessWorkbook(companyId, companyName, from, to)
+  return Buffer.from(await workbook.xlsx.writeBuffer())
+}
+
+export async function buildBusinessWorkbook(
+  companyId: string,
+  companyName: string,
+  from: Date,
+  to: Date,
+): Promise<ExcelJS.Workbook> {
   const [invoices, purchases, products, customers] = await Promise.all([
     db.saleInvoice.findMany({
       where: { companyId, status: "POSTED", invoiceDate: { gte: from, lte: to } },
@@ -214,6 +224,5 @@ export async function generateReport(
   totalRow(s4, ["", "", "", "TOTAL OUTSTANDING", "", "", totalOut, "", ""])
   setWidths(s4, [4, 26, 12, 15, 15, 15, 15, 14, 12])
 
-  const buf = await wb.xlsx.writeBuffer()
-  return Buffer.from(buf)
+  return wb
 }
