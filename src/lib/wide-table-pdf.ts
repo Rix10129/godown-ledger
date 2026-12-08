@@ -16,6 +16,7 @@ export type WideTablePdfOptions = {
   columns: WideTableColumn[]
   rows: Record<string, string>[]
   totalsRow?: Record<string, string>
+  wrap?: boolean
   orientation?: "portrait" | "landscape"
   // A report with few enough columns has room for a more comfortable
   // font than the default — set explicitly per report rather than
@@ -54,12 +55,28 @@ function truncate(font: PDFFont, text: string, maxWidth: number, size: number): 
   return font.widthOfTextAtSize("…", size) <= maxWidth ? "…" : ""
 }
 
+function wrapText(font: PDFFont, text: string, maxWidth: number, size: number): string[] {
+  const lines: string[] = []
+  for (const paragraph of text.split("\n")) {
+    let remaining = paragraph
+    while (font.widthOfTextAtSize(remaining, size) > maxWidth && remaining.length > 1) {
+      let end = 1
+      while (end < remaining.length && font.widthOfTextAtSize(remaining.slice(0, end + 1), size) <= maxWidth) end++
+      const space = remaining.lastIndexOf(" ", end)
+      if (space > 0) end = space
+      lines.push(remaining.slice(0, end))
+      remaining = remaining.slice(end).trimStart()
+    }
+    lines.push(remaining)
+  }
+  return lines
+}
+
 export async function buildWideTablePdf(opts: WideTablePdfOptions): Promise<Uint8Array> {
   const { title, subtitle, columns, rows, totalsRow, orientation = "landscape" } = opts
   const FONT_SIZE = opts.fontSize ?? DEFAULT_FONT_SIZE
   const HEADER_FONT_SIZE = opts.headerFontSize ?? DEFAULT_HEADER_FONT_SIZE
-  const ROW_HEIGHT = FONT_SIZE + 8.5
-  const HEADER_ROW_HEIGHT = HEADER_FONT_SIZE + 9
+  const LINE_HEIGHT = FONT_SIZE + 2
   const { width: PAGE_WIDTH, height: PAGE_HEIGHT } = orientation === "portrait" ? A4_PORTRAIT : A4_LANDSCAPE
   const doc = await PDFDocument.create()
   const font = await doc.embedFont(StandardFonts.Helvetica)
@@ -73,6 +90,20 @@ export async function buildWideTablePdf(opts: WideTablePdfOptions): Promise<Uint
     let x = MARGIN
     for (const w of colWidths) { colX.push(x); x += w }
   }
+  const supported = new Set(font.getCharacterSet())
+  const printable = (value: string) => Array.from(value.normalize("NFC"), char =>
+    char === "\n" || supported.has(char.codePointAt(0)!) ? char : "?",
+  ).join("")
+  const cellLabels = (face: PDFFont, values: string[], size: number) =>
+    columns.map((column, index) => {
+      const inset = column.align === "right" ? RIGHT_INSET : LEFT_INSET
+      const width = colWidths[index] - inset - LEFT_INSET
+      const value = printable(values[index])
+      return opts.wrap ? wrapText(face, value, width, size) : [truncate(face, value.replace(/\n/g, " "), width, size)]
+    })
+  const headers = cellLabels(boldFont, columns.map(column => column.header), HEADER_FONT_SIZE)
+  const headerLineHeight = HEADER_FONT_SIZE + 2
+  const headerRowHeight = Math.max(1, ...headers.map(lines => lines.length)) * headerLineHeight + 9
   // Column boundaries as vertical divider x-positions, including the
   // outer left/right edges — used to draw real grid lines rather than
   // relying on whitespace alone to imply column structure.
@@ -97,10 +128,10 @@ export async function buildWideTablePdf(opts: WideTablePdfOptions): Promise<Uint
     pageNumber++
     y = PAGE_HEIGHT - MARGIN
     if (pageNumber === 1) {
-      page.drawText(title, { x: MARGIN, y, size: 13, font: boldFont, color: rgb(0.09, 0.13, 0.24) })
+      page.drawText(truncate(boldFont, printable(title).replace(/\n/g, " "), usableWidth, 13), { x: MARGIN, y, size: 13, font: boldFont, color: rgb(0.09, 0.13, 0.24) })
       y -= 16
       if (subtitle) {
-        page.drawText(subtitle, { x: MARGIN, y, size: 8.5, font, color: rgb(0.4, 0.44, 0.53) })
+        page.drawText(truncate(font, printable(subtitle).replace(/\n/g, " "), usableWidth, 8.5), { x: MARGIN, y, size: 8.5, font, color: rgb(0.4, 0.44, 0.53) })
         y -= 14
       }
       y -= 4
@@ -112,49 +143,58 @@ export async function buildWideTablePdf(opts: WideTablePdfOptions): Promise<Uint
 
   function drawHeaderRow() {
     const bandTop = y
-    const bandBottom = y - HEADER_ROW_HEIGHT
-    page.drawRectangle({ x: MARGIN, y: bandBottom, width: usableWidth, height: HEADER_ROW_HEIGHT, color: rgb(0.93, 0.95, 0.97) })
+    const bandBottom = y - headerRowHeight
+    page.drawRectangle({ x: MARGIN, y: bandBottom, width: usableWidth, height: headerRowHeight, color: rgb(0.93, 0.95, 0.97) })
     columns.forEach((c, i) => {
       const inset = c.align === "right" ? RIGHT_INSET : LEFT_INSET
-      const label = truncate(boldFont, c.header, colWidths[i] - inset - LEFT_INSET, HEADER_FONT_SIZE)
-      const textWidth = boldFont.widthOfTextAtSize(label, HEADER_FONT_SIZE)
-      const tx = c.align === "right" ? colX[i] + colWidths[i] - inset - textWidth : colX[i] + LEFT_INSET
-      page.drawText(label, { x: tx, y: y - (HEADER_FONT_SIZE - 2), size: HEADER_FONT_SIZE, font: boldFont, color: rgb(0.25, 0.29, 0.38) })
+      headers[i].forEach((label, line) => {
+        const textWidth = boldFont.widthOfTextAtSize(label, HEADER_FONT_SIZE)
+        const tx = c.align === "right" ? colX[i] + colWidths[i] - inset - textWidth : colX[i] + LEFT_INSET
+        page.drawText(label, { x: tx, y: y - HEADER_FONT_SIZE - 2 - line * headerLineHeight, size: HEADER_FONT_SIZE, font: boldFont, color: rgb(0.25, 0.29, 0.38) })
+      })
     })
     drawVerticalDividers(bandTop, bandBottom)
     page.drawLine({ start: { x: MARGIN, y: bandTop }, end: { x: MARGIN + usableWidth, y: bandTop }, thickness: 1, color: rgb(0.58, 0.62, 0.7) })
     page.drawLine({ start: { x: MARGIN, y: bandBottom }, end: { x: MARGIN + usableWidth, y: bandBottom }, thickness: 1, color: rgb(0.58, 0.62, 0.7) })
-    y -= HEADER_ROW_HEIGHT + 2
+    y -= headerRowHeight + 2
   }
 
   function drawRow(row: Record<string, string>, opts2?: { bold?: boolean; shade?: boolean }) {
-    if (y - ROW_HEIGHT < MARGIN + 14) {
-      newPage()
-    }
-    const rowTop = y
-    const rowBottom = y - ROW_HEIGHT
-    if (opts2?.shade) {
-      page.drawRectangle({ x: MARGIN, y: rowBottom + 4, width: usableWidth, height: ROW_HEIGHT, color: rgb(0.97, 0.97, 0.98) })
-    }
     const rowFont = opts2?.bold ? boldFont : font
-    columns.forEach((c, i) => {
-      const inset = c.align === "right" ? RIGHT_INSET : LEFT_INSET
-      const raw = row[c.key] ?? ""
-      const label = truncate(rowFont, raw, colWidths[i] - inset - LEFT_INSET, FONT_SIZE)
-      const textWidth = rowFont.widthOfTextAtSize(label, FONT_SIZE)
-      const tx = c.align === "right" ? colX[i] + colWidths[i] - inset - textWidth : colX[i] + LEFT_INSET
-      page.drawText(label, { x: tx, y: y - (FONT_SIZE + 1), size: FONT_SIZE, font: rowFont, color: rgb(0.13, 0.16, 0.24) })
-    })
-    drawVerticalDividers(rowTop, rowBottom + 4)
-    page.drawLine({ start: { x: MARGIN, y: rowBottom + 4 }, end: { x: MARGIN + usableWidth, y: rowBottom + 4 }, thickness: GRID_THICKNESS, color: GRID_COLOR })
-    y -= ROW_HEIGHT
+    const labels = cellLabels(rowFont, columns.map(c => row[c.key] ?? ""), FONT_SIZE)
+    const lines = Math.max(1, ...labels.map(cell => cell.length))
+    const rowPadding = 6.5
+    const minY = MARGIN + 14
+    let firstLine = 0
+    while (firstLine < lines) {
+      const available = Math.floor((y - minY - rowPadding) / LINE_HEIGHT)
+      if (available < 1) {
+        newPage()
+        continue
+      }
+      const count = Math.min(lines - firstLine, available)
+      const height = count * LINE_HEIGHT + rowPadding
+      const bottom = y - height
+      if (opts2?.shade) {
+        page.drawRectangle({ x: MARGIN, y: bottom, width: usableWidth, height, color: rgb(0.97, 0.97, 0.98) })
+      }
+      columns.forEach((c, i) => {
+        labels[i].slice(firstLine, firstLine + count).forEach((label, line) => {
+          const width = rowFont.widthOfTextAtSize(label, FONT_SIZE)
+          const x = c.align === "right" ? colX[i] + colWidths[i] - RIGHT_INSET - width : colX[i] + LEFT_INSET
+          page.drawText(label, { x, y: y - FONT_SIZE - 2 - line * LINE_HEIGHT, size: FONT_SIZE, font: rowFont, color: rgb(0.13, 0.16, 0.24) })
+        })
+      })
+      drawVerticalDividers(y, bottom)
+      page.drawLine({ start: { x: MARGIN, y: bottom }, end: { x: MARGIN + usableWidth, y: bottom }, thickness: GRID_THICKNESS, color: GRID_COLOR })
+      y = bottom
+      firstLine += count
+    }
   }
 
   newPage()
   rows.forEach((row, i) => drawRow(row, { shade: i % 2 === 1 }))
   if (totalsRow) {
-    if (y - ROW_HEIGHT < MARGIN + 14) newPage()
-    page!.drawLine({ start: { x: MARGIN, y: y + 4 }, end: { x: MARGIN + usableWidth, y: y + 4 }, thickness: 1, color: rgb(0.6, 0.63, 0.7) })
     drawRow(totalsRow, { bold: true })
   }
 

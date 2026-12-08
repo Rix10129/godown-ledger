@@ -1,3 +1,4 @@
+import { workbookPdfResponse } from "@/lib/workbook-pdf"
 import ExcelJS from "exceljs"
 import { NextRequest, NextResponse } from "next/server"
 import { authorize } from "@/lib/authorization"
@@ -51,5 +52,8 @@ export async function GET(req: NextRequest) {
   sheet.getColumn(2).numFmt = "dd-mmm-yyyy"
   for (const column of [7, 8, 9]) sheet.getColumn(column).numFmt = '#,##0.00'
 
+  if (req.nextUrl.searchParams.get("format") === "pdf") {
+    return workbookPdfResponse(book, 2, "sales-report")
+  }
   return new NextResponse(new Uint8Array(await book.xlsx.writeBuffer()), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": 'attachment; filename="sales-report.xlsx"' } })
 }
